@@ -57,11 +57,50 @@ static struct timeval err_timeout = {5, 0};
 
 static void tune_accept(int sock, bool on);
 
+/* Send shutdown notice to all connected clients */
+static void send_shutdown_notice_to_clients(void)
+{
+	struct List *item;
+	struct List *client_item;
+	PgPool *pool;
+	PgSocket *client;
+	bool res;
+
+	statlist_for_each(item, &pool_list) {
+		pool = container_of(item, PgPool, head);
+		if (pool->db->admin)
+			continue;
+
+		/* Send to active clients */
+		statlist_for_each(client_item, &pool->active_client_list) {
+			client = container_of(client_item, PgSocket, head);
+			SEND_generic(res, client, PqMsg_NoticeResponse,
+				     "ssss",
+				     "SNOTICE", "C57P01", "MThis connection is scheduled to close", "");
+			(void)res; /* Ignore result for notification */
+		}
+
+		/* Send to waiting clients */
+		statlist_for_each(client_item, &pool->waiting_client_list) {
+			client = container_of(client_item, PgSocket, head);
+			SEND_generic(res, client, PqMsg_NoticeResponse,
+				     "ssss",
+				     "SNOTICE", "C57P01", "MThis connection is scheduled to close", "");
+			(void)res; /* Ignore result for notification */
+		}
+	}
+}
+
+
 /* atexit() cleanup func */
 void cleanup_tcp_sockets(void)
 {
 	struct ListenSocket *ls;
 	struct List *el, *tmp_l;
+
+	if (cf_shutdown == SHUTDOWN_WAIT_FOR_CLIENTS) {
+		send_shutdown_notice_to_clients();
+	}
 
 	/* avoid cleanup if exit() while suspended */
 	if (cf_pause_mode == P_SUSPEND)

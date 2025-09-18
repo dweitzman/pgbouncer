@@ -1163,41 +1163,6 @@ static bool admin_cmd_reload(PgSocket *admin, const char *arg)
 		return send_pooler_error(admin, true, "F0000", false, "RELOAD failed, see logs for additional details");
 }
 
-/* Send shutdown notice to all connected clients */
-static void send_shutdown_notice_to_clients(void)
-{
-	struct List *item;
-	struct List *client_item;
-	PgPool *pool;
-	PgSocket *client;
-	bool res;
-
-	statlist_for_each(item, &pool_list) {
-		pool = container_of(item, PgPool, head);
-		if (pool->db->admin)
-			continue;
-
-		/* Send to active clients */
-		statlist_for_each(client_item, &pool->active_client_list) {
-			client = container_of(client_item, PgSocket, head);
-			SEND_generic(res, client, PqMsg_NoticeResponse,
-				     "sssss",
-				     "SNOTICE", "C57P01", "MThis connection is scheduled to close");
-			(void)res; /* Ignore result for notification */
-		}
-
-		/* Send to waiting clients */
-		statlist_for_each(client_item, &pool->waiting_client_list) {
-			client = container_of(client_item, PgSocket, head);
-			SEND_generic(res, client, PqMsg_NoticeResponse,
-				     "sssss",
-				     "SNOTICE", "C57P01", "MThis connection is scheduled to close",
-				     "D", "");
-			(void)res; /* Ignore result for notification */
-		}
-	}
-}
-
 /* Command: SHUTDOWN */
 static bool admin_cmd_shutdown(PgSocket *admin, const char *arg)
 {
@@ -1234,7 +1199,6 @@ static bool admin_cmd_shutdown(PgSocket *admin, const char *arg)
 			log_info("SHUTDOWN WAIT_FOR_SERVERS command issued");
 		} else {
 			log_info("SHUTDOWN WAIT_FOR_CLIENTS command issued");
-			send_shutdown_notice_to_clients();
 		}
 		cleanup_tcp_sockets();
 		return admin_ready(admin, "SHUTDOWN");
